@@ -16,6 +16,19 @@ import random
 
 st.set_page_config(page_title="USHIO UIT-201 智慧巡檢 Demo", page_icon="🔦", layout="centered")
 
+# 隱藏 Streamlit 預設右上角工具列與右下角浮水印
+hide_streamlit_style = """
+<style>
+#MainMenu {visibility: hidden;}
+header {visibility: hidden;}
+footer {visibility: hidden;}
+.stDeployButton {display:none;}
+[data-testid="stToolbar"] {visibility: hidden !important;}
+[data-testid="manage-app-button"] {display: none !important;}
+</style>
+"""
+st.markdown(hide_streamlit_style, unsafe_allow_html=True)
+
 FONT_PATH = "NotoSansTC-Regular.ttf"
 @st.cache_resource
 def ensure_chinese_font():
