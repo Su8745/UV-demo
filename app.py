@@ -1,7 +1,7 @@
 import streamlit as st
 import cv2
 import numpy as np
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw, ImageFont, ExifTags
 from pyzbar.pyzbar import decode
 import easyocr
 from fpdf import FPDF
@@ -14,9 +14,10 @@ import tempfile
 import os
 import random
 
-st.set_page_config(page_title="USHIO UIT-201 智慧巡檢 Demo", page_icon="🔦", layout="centered")
+# 設定手機版友善介面
+st.set_page_config(page_title="USHIO UIT-201 智慧巡檢系統", page_icon="🔦", layout="centered")
 
-# 隱藏 Streamlit 預設右上角工具列與右下角浮水印
+# 隱藏 Streamlit 預設右上角工具列與右下角浮水印，讓畫面更像專屬 App
 hide_streamlit_style = """
 <style>
 #MainMenu {visibility: hidden;}
@@ -29,6 +30,7 @@ footer {visibility: hidden;}
 """
 st.markdown(hide_streamlit_style, unsafe_allow_html=True)
 
+# 1. 自動下載繁體中文字型 (思源黑體)
 FONT_PATH = "NotoSansTC-Regular.ttf"
 @st.cache_resource
 def ensure_chinese_font():
@@ -42,6 +44,7 @@ def ensure_chinese_font():
 
 has_font = ensure_chinese_font()
 
+# 2. 初始化 OCR 模型
 @st.cache_resource
 def load_ocr():
     return easyocr.Reader(['en'], gpu=False)
@@ -52,13 +55,27 @@ def get_tw_time(offset_seconds=0):
     tz = pytz.timezone('Asia/Taipei')
     return datetime.now(tz) + timedelta(seconds=offset_seconds)
 
+# 讀取照片 EXIF 原始拍攝時間（若無則回傳系統當下台灣時間）
+def get_photo_capture_time(image_pil):
+    try:
+        exif_data = image_pil._getexif()
+        if exif_data:
+            for tag_id, value in exif_data.items():
+                tag_name = ExifTags.TAGS.get(tag_id, tag_id)
+                if tag_name == "DateTimeOriginal" and isinstance(value, str):
+                    # EXIF 時間格式通常為 "YYYY:MM:DD HH:MM:SS"
+                    dt_obj = datetime.strptime(value, "%Y:%m:%d %H:%M:%S")
+                    return dt_obj.strftime("%Y-%m-%d %H:%M:%S")
+    except Exception:
+        pass
+    return get_tw_time().strftime("%Y-%m-%d %H:%M:%S")
+
+# 3. Demo 專用：即時繪製逼真的 UIT-201 液晶螢幕模擬照
 def create_mock_uit201_photo(value, pos_label):
     img = Image.new("RGB", (600, 420), color=(45, 50, 58))
     draw = ImageDraw.Draw(img)
-    
     draw.rectangle([30, 20, 570, 390], outline=(80, 90, 100), width=4)
     draw.text((40, 35), "USHIO  ULTRAVIOLET RADIOMETER  UIT-201", fill=(220, 225, 230))
-    
     draw.rectangle([50, 80, 550, 280], fill=(168, 192, 160), outline=(30, 35, 30), width=6)
     
     try:
@@ -78,6 +95,7 @@ def create_mock_uit201_photo(value, pos_label):
     draw.text((40, 395), f"DEMO MOCK CAPTURE - {pos_label}", fill=(150, 160, 170))
     return img
 
+# 4. 抗反光影像辨識
 def extract_uv_value(image_pil):
     img_np = np.array(image_pil)
     gray = cv2.cvtColor(img_np, cv2.COLOR_RGB2GRAY)
@@ -101,6 +119,7 @@ def extract_uv_value(image_pil):
                     pass
     return max(detected_numbers) if detected_numbers else 0.0
 
+# 5. 產出繁體中文 PDF 報告
 def generate_pdf_report(machine_id, inspector, records, avg_val, uniformity, min_irradiance_spec, min_uniformity_spec, is_pass):
     pdf = FPDF()
     pdf.add_page()
@@ -221,6 +240,7 @@ def generate_pdf_report(machine_id, inspector, records, avg_val, uniformity, min
             os.remove(f)
     return pdf_bytes
 
+# ================= 手機端 UI 介面 =================
 st.markdown("### 🔦 USHIO UIT-201 智慧巡檢系統")
 
 positions = ["中央 (Center)", "左上 (Top-Left)", "右上 (Top-Right)", "左下 (Bottom-Left)", "右下 (Bottom-Right)"]
@@ -233,6 +253,7 @@ if "demo_mock_img" not in st.session_state:
 if "demo_mock_val" not in st.session_state:
     st.session_state.demo_mock_val = 0.0
 
+# 業務展示專用快捷面板
 with st.expander("🎯 【業務展示專用】無實機/條碼一鍵模擬工具", expanded=True):
     st.caption("向客戶解說時，可使用下方按鈕快速模擬現場動作，亦可直接開啟手機相機實拍：")
     d1, d2, d3 = st.columns(3)
@@ -272,6 +293,7 @@ with st.expander("🎯 【業務展示專用】無實機/條碼一鍵模擬工�
             st.toast("🚨 已模擬完成 5 點量測 (FAIL 異常情境)")
             st.rerun()
 
+# 步驟 1：設備資訊與條碼掃描
 st.subheader("1️⃣ 設備資訊與條碼掃描")
 c1, c2 = st.columns([2, 1])
 with c1:
@@ -286,8 +308,8 @@ with s1:
 with s2:
     min_uniformity_spec = st.number_input("均勻度最低標準 (%)", min_value=0.0, max_value=100.0, value=85.0, step=1.0)
 
-with st.expander("📷 開啟手機相機掃描真實 QR Code / 條碼"):
-    barcode_img = st.camera_input("對準條碼拍照", key="barcode_cam")
+with st.expander("📷 開啟手機後鏡頭掃描 QR Code / 條碼"):
+    barcode_img = st.file_uploader("點擊下方按鈕直接開啟相機（預設後鏡頭）掃描條碼", type=["jpg", "jpeg", "png"], key="barcode_cam")
     if barcode_img:
         img = Image.open(barcode_img)
         decoded_objs = decode(img)
@@ -301,6 +323,7 @@ with st.expander("📷 開啟手機相機掃描真實 QR Code / 條碼"):
 
 st.divider()
 
+# 步驟 2：五點位量測
 st.subheader("2️⃣ 五點位量測 (中央 + 四角落)")
 
 status_cols = st.columns(5)
@@ -322,24 +345,32 @@ if st.button(f"📸 模擬拍攝【{current_pos}】螢幕畫面 (無實機演練
     st.session_state.demo_mock_img = create_mock_uit201_photo(mock_val, current_pos.split(" ")[0])
     st.session_state.demo_mock_val = mock_val
 
-cam_photo = st.camera_input(f"或開啟相機實拍【{current_pos}】UIT-201 螢幕", key=f"cam_{current_pos}")
+cam_photo = st.file_uploader(
+    f"📷 點擊下方「Browse files」→ 選「相機(預設後鏡頭)」實拍【{current_pos}】",
+    type=["jpg", "jpeg", "png"],
+    key=f"cam_{current_pos}"
+)
 
 active_img = None
 detected_val = 0.0
+capture_time = ""
 
 if cam_photo:
-    active_img = Image.open(cam_photo)
+    raw_img = Image.open(cam_photo)
+    capture_time = get_photo_capture_time(raw_img)
+    active_img = raw_img.copy()
     active_img.thumbnail((800, 800))
+    st.image(active_img, caption="已拍攝之 UIT-201 螢幕畫面", use_container_width=True)
     with st.spinner("抗反光濾鏡處理與 AI 辨識中..."):
         detected_val = extract_uv_value(active_img)
 elif st.session_state.demo_mock_img is not None:
     active_img = st.session_state.demo_mock_img
     detected_val = st.session_state.demo_mock_val
+    capture_time = get_tw_time().strftime("%Y-%m-%d %H:%M:%S")
     st.image(active_img, caption="模擬拍攝之 UIT-201 螢幕畫面", use_container_width=True)
 
 if active_img is not None:
-    capture_time = get_tw_time().strftime("%Y-%m-%d %H:%M:%S")
-    st.info(f"🕒 系統鎖定拍攝時間：{capture_time}")
+    st.info(f"🕒 拍攝時間：{capture_time}")
 
     confirmed_val = st.number_input(
         f"AI 辨識讀值 (可手動微調) mW/cm²：",
@@ -363,6 +394,7 @@ if active_img is not None:
 
 st.divider()
 
+# 步驟 3：判定結果與 PDF 報告輸出
 st.subheader("3️⃣ 判定結果與 PDF 報告輸出")
 
 done_count = sum(1 for p in positions if st.session_state.records[p]["done"])
